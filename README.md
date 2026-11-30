@@ -13,6 +13,26 @@ Requires Go 1.26.11 or newer. Local development and CI use Go 1.27.4
 
 Logging to ElasticSearch? It's a separate module: `$ go get github.com/thalesfsp/sypl/es/v2`
 
+### Loki
+
+Shipping to Grafana Loki (or Grafana Alloy's `loki.source.api`)? It's a
+separate, stdlib-only module: `$ go get github.com/thalesfsp/sypl/loki/v2`
+
+```go
+logger := sypl.New("checkout", loki.Output(loki.Config{
+	URL:     "http://127.0.0.1:3500", // Loki / Alloy push receiver.
+	Service: "checkout-api",
+}, level.Info))
+defer logger.Close() // Flushes - bounded (5 s by default).
+```
+
+Lines are JSON-formatted, labelled exactly `service`, `host`, `level`, and
+batched (1 MiB / 1000 lines / 1 s) into gzip pushes by a background
+goroutine. It never blocks nor stops the app: an unreachable or slow
+endpoint makes it drop the oldest lines - counted, and reported via
+`loki.WithOnDrop` / `loki.WithOnError` (default: one rate-limited stderr
+line).
+
 > Upgrading from v1? See [MIGRATION-V2.md](MIGRATION-V2.md) — three breaking changes, mostly mechanical.
 
 ### Specific version

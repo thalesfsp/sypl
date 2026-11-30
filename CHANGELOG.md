@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [2.1.0]
+## [2.1.0] - 2026-11-29
 
 ### Added
 - processor.Redact: `processor.Redact(opts...)` masks secrets in the message
@@ -18,6 +18,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Extend it with `RedactWithPatterns` (e.g.: health record numbers),
   `RedactWithKeys`, and `RedactWithReplacement`. The caller's fields map is
   never mutated.
+- New module `github.com/thalesfsp/sypl/loki/v2` (stdlib only): `loki.Output`
+  ships lines to a Loki push endpoint (`POST <URL>/loki/api/v1/push`, JSON,
+  gzip) - Loki itself, or Grafana Alloy's `loki.source.api`.
+  - Labels exactly `service`, `host`, `level` (from the JSON line; `unknown`
+    otherwise); one stream per level per batch.
+  - Batches at 1 MiB / 1000 lines / 1 s (options to override); 5 s HTTP
+    timeout; 5xx/timeouts/connection errors retried (3 attempts), 429 and
+    other 4xx dropped at once.
+  - Never blocks the app (`output.Async`, drop-oldest, 10000-line buffer;
+    the HTTP send runs off the write path) and never stops it (no network
+    I/O at construction, no error/panic/exit on a down endpoint). Drops are
+    counted and reported via `WithOnDrop`/`WithOnError`.
+  - `Flush`/`Close` are time-bounded, and reached by `sypl.Flush`/`Close`.
+
+## [2.0.1]
 
 ### Fixed
 - Treat component and output names literally in `SYPL_LEVEL` matching, avoiding

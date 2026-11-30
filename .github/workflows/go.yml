@@ -38,8 +38,18 @@ jobs:
           working-directory: es
           args: --timeout 10m -v -c ../.golangci.yml
 
+      - name: Lint loki module
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.15.0
+          working-directory: loki
+          args: --timeout 10m -v -c ../.golangci.yml
+
       - name: Test
         run: make test coverage
 
       - name: Test es module
         run: cd es && go test -timeout 60s -short -v -race -cover ./...
+
+      - name: Test loki module
+        run: cd loki && go test -timeout 120s -v -race -cover ./...
