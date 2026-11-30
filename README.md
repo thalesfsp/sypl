@@ -37,6 +37,8 @@ See [`example_test.go`](example_test.go), and [`sypl_test.go`](sypl_test.go) fil
   containment), Elasticsearch `_bulk` indexing, self-healing size-based file
   rotation, `Flush`/`Close` lifecycle with a time-bounded flush on `Fatal`,
   and an error handler for output write failures.
+- Security: `processor.Redact` masks secrets (bearer tokens, JWTs,
+  passwords, API keys, plus your own patterns) before any output writes them.
 - Operability: sampling, rate-limiting, and dedup processors; `SYPL_LEVEL` /
   `SYPL_FILTER` runtime env-var overrides; a `Recorder` output for test
   assertions.

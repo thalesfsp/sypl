@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.1.0]
+
+### Added
+- processor.Redact: `processor.Redact(opts...)` masks secrets in the message
+  content, and fields before any output formats, or writes them. Built-in
+  rules: `Bearer`/`Basic` credentials, JWTs, and values of sensitive keys
+  (`password`, `token`, `api_key`, `client_secret`, `authorization`,
+  `cookie`, `*_token`, `*_key`, ...) in `k=v`, `k: v`, and JSON forms.
+  Extend it with `RedactWithPatterns` (e.g.: health record numbers),
+  `RedactWithKeys`, and `RedactWithReplacement`. The caller's fields map is
+  never mutated.
+
 ### Fixed
 - Treat component and output names literally in `SYPL_LEVEL` matching, avoiding
   regexp panics and accidental matches for names containing regexp syntax.
