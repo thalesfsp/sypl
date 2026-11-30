@@ -26,17 +26,35 @@ var redactBuiltinKeys = []string{
 	`[\w-]*_(?:token|secret|password|key)`,
 }
 
-// redactAuthKeys are the HTTP authorization header names. Their whole value
+// redactAuthKeys are the HTTP authorization header names. Their credential
 // is masked - whatever the scheme (`Bearer`, `token`, `Basic`, ...).
 var redactAuthKeys = []string{"authorization", "proxy-authorization"}
 
+// redactAuthSchemes are well-known authorization schemes: the token after
+// one of them is always part of the credential.
+var redactAuthSchemes = map[string]struct{}{
+	"bearer": {}, "basic": {}, "token": {}, "digest": {}, "negotiate": {},
+	"ntlm": {}, "dpop": {}, "apikey": {}, "key": {}, "sso-key": {},
+	"aws4-hmac-sha256": {}, "hoba": {}, "mutual": {}, "gnap": {},
+}
+
 var (
-	// redactAuthRe matches an authorization header, and its whole value up
-	// to the end of the line, or a delimiter - e.g.: `Authorization: Bearer
-	// x`, `"authorization":"token x"`, and `Authorization:[Bearer x]` (Go's
-	// `http.Header` printed with `%v`). The value is group 3.
-	redactAuthRe = regexp.MustCompile(`(?i)\b(` + strings.Join(redactAuthKeys, "|") +
-		`)(\\?["']?[ \t]*[=:][ \t]*\\?["']?\[?)([^\r\n,;\]"'}\\]+)`)
+	// redactAuthRe matches an authorization header name, and its separator
+	// - e.g.: `Authorization: `, `"authorization":"`, and `Authorization:[`
+	// (Go's `http.Header` printed with `%v`). `redactAuth` masks the value.
+	redactAuthRe = regexp.MustCompile(`(?i)\b(?:` + strings.Join(redactAuthKeys, "|") +
+		`)\\?["']?[ \t]*([=:])[ \t]*\\?["']?\[?`)
+
+	// redactAuthTokenRe matches one value token - up to whitespace, or a
+	// delimiter.
+	redactAuthTokenRe = regexp.MustCompile(`^[^\s,;\]"'}\\]+`)
+
+	// redactAuthSchemeRe matches a token shaped like an auth scheme.
+	redactAuthSchemeRe = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9._-]*$`)
+
+	// redactAuthKVRe matches a token shaped like the next `key=value`, or
+	// `key:value` pair - which isn't part of the credential.
+	redactAuthKVRe = regexp.MustCompile(`^[A-Za-z_][\w.-]*[=:][^=]`)
 
 	// redactSchemeRe matches `Bearer <token>`, and `Basic <b64>`.
 	redactSchemeRe = regexp.MustCompile(`(?i)\b(bearer|basic)[ \t]+[A-Za-z0-9\-._~+/]+=*`)
@@ -93,16 +111,13 @@ type redactor struct {
 	// schemeTemplate is the `redactSchemeRe` expansion template.
 	schemeTemplate string
 
-	// escapedReplacement is `replacement`, safe in an expansion template.
-	escapedReplacement string
-
 	patterns    []*regexp.Regexp
 	replacement string
 }
 
 // redactString masks every secret in `s`.
 func (r *redactor) redactString(s string) string {
-	s = redactAuthRe.ReplaceAllString(s, "${1}${2}"+r.escapedReplacement)
+	s = r.redactAuth(s)
 	s = r.redactKV(s)
 	s = redactSchemeRe.ReplaceAllString(s, r.schemeTemplate)
 	s = redactJWTRe.ReplaceAllLiteralString(s, r.replacement)
@@ -112,6 +127,56 @@ func (r *redactor) redactString(s string) string {
 	}
 
 	return s
+}
+
+// redactAuth masks the credential of every authorization header: its first
+// value token, plus the next one when the first is a scheme - a well-known
+// one, or (after `:`) any scheme-shaped word not followed by the next
+// `key=value` pair. The rest of the line - e.g.: `status=500` - is kept.
+func (r *redactor) redactAuth(s string) string {
+	matches := redactAuthRe.FindAllStringSubmatchIndex(s, -1)
+	if matches == nil {
+		return s
+	}
+
+	var b strings.Builder
+
+	last := 0
+
+	for _, m := range matches {
+		start := m[1]
+		if start < last {
+			continue
+		}
+
+		end := start + len(redactAuthTokenRe.FindString(s[start:]))
+		if end == start {
+			continue
+		}
+
+		first := s[start:end]
+
+		if redactAuthSchemeRe.MatchString(first) {
+			rest := strings.TrimLeft(s[end:], " \t")
+			next := redactAuthTokenRe.FindString(rest)
+
+			_, known := redactAuthSchemes[strings.ToLower(first)]
+			colon := s[m[2]:m[3]] == ":"
+
+			if next != "" && rest != s[end:] && (known || (colon && !redactAuthKVRe.MatchString(next))) {
+				end = len(s) - len(rest) + len(next)
+			}
+		}
+
+		b.WriteString(s[last:start])
+		b.WriteString(r.replacement)
+
+		last = end
+	}
+
+	b.WriteString(s[last:])
+
+	return b.String()
 }
 
 // redactKV masks the value of every sensitive key/value pair, keeping the
@@ -229,9 +294,10 @@ func (r *redactor) redactMap(src map[string]interface{}) map[string]interface{} 
 //     ending in `_token`, `_secret`, `_password`, or `_key` - in the forms
 //     `key=value`, `key: value`, `"key":"value"`, and `key="a b"`. Keys
 //     match on word boundaries: `monkey=banana` is untouched.
-//   - `Authorization`, and `Proxy-Authorization` headers: the whole value,
+//   - `Authorization`, and `Proxy-Authorization` headers: the credential,
 //     whatever the scheme - e.g.: `Authorization: token x`, and Go's
-//     `http.Header` printed with `%v` (`Authorization:[Bearer x]`).
+//     `http.Header` printed with `%v` (`Authorization:[Bearer x]`) - keeping
+//     the rest of the line (`status=500 path=/x`).
 //   - Fields: a sensitive key's value is replaced regardless of type; string
 //     values - also inside nested maps, `http.Header`, and slices - go through
 //     the rules above.
@@ -269,10 +335,9 @@ func Redact(opts ...RedactOption) IProcessor {
 				`|((?:(?:bearer|basic)[ \t]+)?[^\s,;&"'}\]]+)` + // Bare value.
 				`)`,
 		),
-		schemeTemplate:     "${1} " + strings.ReplaceAll(cfg.replacement, "$", "$$"),
-		escapedReplacement: strings.ReplaceAll(cfg.replacement, "$", "$$"),
-		patterns:           cfg.patterns,
-		replacement:        cfg.replacement,
+		schemeTemplate: "${1} " + strings.ReplaceAll(cfg.replacement, "$", "$$"),
+		patterns:       cfg.patterns,
+		replacement:    cfg.replacement,
 	}
 
 	return New("Redact", func(m message.IMessage) error {

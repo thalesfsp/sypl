@@ -30,6 +30,7 @@ const (
 	bearerZZZ  = "Bearer zzz"
 	pwdKey     = "password"
 	noteMasked = "Bearer " + redacted
+	authMasked = "Authorization: " + redacted
 )
 
 // redactContent runs Redact (with `opts`) on a message with content `in`,
@@ -67,7 +68,7 @@ func TestRedact_A1_BearerThroughJSONOutput(t *testing.T) {
 		t.Fatalf("token leaked: %q", got)
 	}
 
-	if !strings.Contains(got, "Authorization: [REDACTED]") {
+	if !strings.Contains(got, authMasked) {
 		t.Fatalf("expected masked header, got %q", got)
 	}
 }
@@ -79,7 +80,7 @@ func TestRedact_Content(t *testing.T) {
 		in   string
 		want string
 	}{
-		{"A1 authorization header", "Authorization: Bearer abc.def-123", "Authorization: [REDACTED]"},
+		{"A1 authorization header", "Authorization: Bearer abc.def-123", authMasked},
 		{"A1 bare bearer", "sending Bearer abc.def-123 now", "sending Bearer [REDACTED] now"},
 		{"basic", "using basic dXNlcjpwYXNz== ok", "using basic [REDACTED] ok"},
 		{
@@ -336,11 +337,22 @@ func TestRedact_AuthorizationAnyForm(t *testing.T) {
 			"headers map[Authorization:[Bearer abc123SECRET] Accept:[*/*]]",
 			"headers map[Authorization:[[REDACTED]] Accept:[*/*]]",
 		},
-		{"Authorization: token ghp_SECRET999", "Authorization: [REDACTED]"},
+		{"Authorization: token ghp_SECRET999", authMasked},
 		{`{"authorization":"Basic dXNlcjpwYXNz"}`, `{"authorization":"[REDACTED]"}`},
 		{`{\"Authorization\":\"Bearer x.y\"}`, `{\"Authorization\":\"[REDACTED]\"}`},
 		{"Proxy-Authorization: Digest u=1, next=2", "Proxy-Authorization: [REDACTED], next=2"},
 		{"authorization=sometoken", "authorization=[REDACTED]"},
+		// Review round 2 (R2): the rest of the line is kept.
+		{
+			"request failed Authorization: Bearer abc status=500 path=/api/users user_id=42",
+			"request failed Authorization: [REDACTED] status=500 path=/api/users user_id=42",
+		},
+		{"authorization=sometoken status=500 path=/api", "authorization=[REDACTED] status=500 path=/api"},
+		{"GET /x Authorization: Basic dXNlcjpwYXNz took 30ms", "GET /x Authorization: [REDACTED] took 30ms"},
+		{"Authorization: Custom s3cret done", "Authorization: [REDACTED] done"},
+		{"Authorization: abc123 status=500", "Authorization: [REDACTED] status=500"},
+		{"Authorization: Bearer", authMasked},
+		{"Authorization: Basic dXNlcjpwYXNz==", authMasked},
 	}
 
 	for _, tt := range tests {
