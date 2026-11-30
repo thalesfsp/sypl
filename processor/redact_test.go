@@ -7,6 +7,7 @@ package processor_test
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"regexp"
 	"strings"
@@ -321,4 +322,72 @@ func ExampleRedact() {
 
 	// Output:
 	// login password=[REDACTED] for [REDACTED] with Bearer [REDACTED]
+}
+
+// Review round 1 (Q1): authorization values whatever their scheme or
+// wrapping - including Go's `http.Header` printed with `%v`, and passed as a
+// field - never reach an output.
+func TestRedact_AuthorizationAnyForm(t *testing.T) {
+	tests := []struct {
+		in   string
+		want string
+	}{
+		{
+			"headers map[Authorization:[Bearer abc123SECRET] Accept:[*/*]]",
+			"headers map[Authorization:[[REDACTED]] Accept:[*/*]]",
+		},
+		{"Authorization: token ghp_SECRET999", "Authorization: [REDACTED]"},
+		{`{"authorization":"Basic dXNlcjpwYXNz"}`, `{"authorization":"[REDACTED]"}`},
+		{`{\"Authorization\":\"Bearer x.y\"}`, `{\"Authorization\":\"[REDACTED]\"}`},
+		{"Proxy-Authorization: Digest u=1, next=2", "Proxy-Authorization: [REDACTED], next=2"},
+		{"authorization=sometoken", "authorization=[REDACTED]"},
+	}
+
+	for _, tt := range tests {
+		if got := redactContent(t, tt.in); got != tt.want {
+			t.Errorf("%q: got %q, want %q", tt.in, got, tt.want)
+		}
+	}
+}
+
+func TestRedact_FieldsHTTPHeaderAndSlices(t *testing.T) {
+	header := http.Header{
+		"Authorization": []string{"Bearer abc123SECRET"},
+		"Accept":        []string{"*/*"},
+	}
+
+	m := message.New(level.Info, "x")
+	m.SetFields(fields.Fields{
+		"headers": header,
+		"notes":   []string{"ok", "Bearer zzz"},
+		"raw":     []byte("Bearer keep-bytes"),
+		"nothing": nil,
+	})
+
+	if err := processor.Redact().Run(m); err != nil {
+		t.Fatal(err)
+	}
+
+	got := m.GetFields()
+
+	h, ok := got["headers"].(map[string]interface{})
+	if !ok || h["Authorization"] != redacted {
+		t.Fatalf("headers = %#v", got["headers"])
+	}
+
+	if a, _ := h["Accept"].([]interface{}); len(a) != 1 || a[0] != "*/*" {
+		t.Errorf("Accept = %#v", h["Accept"])
+	}
+
+	if n, _ := got["notes"].([]interface{}); len(n) != 2 || n[0] != "ok" || n[1] != noteMasked {
+		t.Errorf("notes = %#v", got["notes"])
+	}
+
+	if _, isBytes := got["raw"].([]byte); !isBytes || got["nothing"] != nil {
+		t.Errorf("raw/nothing changed: %#v / %#v", got["raw"], got["nothing"])
+	}
+
+	if header.Get("Authorization") != "Bearer abc123SECRET" {
+		t.Errorf("caller header mutated: %v", header)
+	}
 }

@@ -12,7 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - processor.Redact: `processor.Redact(opts...)` masks secrets in the message
   content, and fields before any output formats, or writes them. Built-in
-  rules: `Bearer`/`Basic` credentials, JWTs, and values of sensitive keys
+  rules: `Bearer`/`Basic` credentials, whole `Authorization` header values
+  (any scheme, also Go's `http.Header` printed or passed as a field), JWTs,
+  and values of sensitive keys
   (`password`, `token`, `api_key`, `client_secret`, `authorization`,
   `cookie`, `*_token`, `*_key`, ...) in `k=v`, `k: v`, and JSON forms.
   Extend it with `RedactWithPatterns` (e.g.: health record numbers),
@@ -21,8 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - New module `github.com/thalesfsp/sypl/loki/v2` (stdlib only): `loki.Output`
   ships lines to a Loki push endpoint (`POST <URL>/loki/api/v1/push`, JSON,
   gzip) - Loki itself, or Grafana Alloy's `loki.source.api`.
-  - Labels exactly `service`, `host`, `level` (from the JSON line; `unknown`
-    otherwise); one stream per level per batch.
+  - Labels exactly `service`, `host`, `level` (the message's own level, never
+    a field or the formatted text); one stream per level per batch.
   - Batches at 1 MiB / 1000 lines / 1 s (options to override); 5 s HTTP
     timeout; 5xx/timeouts/connection errors retried (3 attempts), 429 and
     other 4xx dropped at once.

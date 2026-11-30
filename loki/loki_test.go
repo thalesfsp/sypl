@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/thalesfsp/sypl/v2"
+	"github.com/thalesfsp/sypl/v2/fields"
 	"github.com/thalesfsp/sypl/v2/formatter"
 	"github.com/thalesfsp/sypl/v2/level"
 )
@@ -111,27 +112,25 @@ func checkStream(t *testing.T, s pushStream, want map[string]string) {
 	}
 }
 
-// L1 (negative side): a non-JSON line gets level="unknown".
-func TestL1_NonJSONLineIsUnknownLevel(t *testing.T) {
-	srv := newFakeLoki(t, nil)
+// L1 (negative side): with no level handed over by the output, a non-JSON
+// line gets level="unknown"; so does a level outside the known set.
+func TestL1_UnknownLevel(t *testing.T) {
+	c := &client{}
 
-	l, o := newLogger(t, srv.URL, WithBatchMaxWait(time.Minute))
-
-	o.SetFormatter(formatter.Text())
-
-	l.Infoln("plain text")
-
-	if err := l.Flush(); err != nil {
-		t.Fatal(err)
+	if got := c.levelFor("plain text"); got != unknownLevel {
+		t.Errorf("no hand-over, non-JSON: level = %q, want unknown", got)
 	}
 
-	reqs := srv.requests()
-	if len(reqs) != 1 || len(reqs[0].payload.Streams) != 1 {
-		t.Fatalf("requests = %+v", reqs)
+	c.setNextLevel("bogus")
+
+	if got := c.levelFor(`{"level":"info"}`); got != unknownLevel {
+		t.Errorf("bogus hand-over: level = %q, want unknown", got)
 	}
 
-	if got := reqs[0].payload.Streams[0].Stream["level"]; got != unknownLevel {
-		t.Fatalf("level = %q, want unknown", got)
+	c.setNextLevel("")
+
+	if got := c.levelFor(`{"level":"info"}`); got != "info" {
+		t.Errorf("cleared hand-over: level = %q, want info", got)
 	}
 }
 
@@ -996,5 +995,46 @@ func TestBacklogDropsOldest(t *testing.T) {
 		if !errors.Is(err, ErrBacklogFull) {
 			t.Fatalf("err = %v, want ErrBacklogFull", err)
 		}
+	}
+}
+
+// Review round 1 (Q6): the level label is the message's own level - a user
+// field named "level", or a non-JSON formatter, can't change it.
+func TestL1_LevelLabelIsTheMessageLevel(t *testing.T) {
+	srv := newFakeLoki(t, nil)
+
+	l, o := newLogger(t, srv.URL, WithBatchMaxWait(time.Minute))
+
+	l.PrintWithOptions(level.Error, "spoofed", sypl.WithFields(fields.Fields{"level": "debug"}))
+
+	if err := l.Flush(); err != nil {
+		t.Fatalf("Flush: %v", err)
+	}
+
+	o.SetFormatter(formatter.Text())
+
+	l.Warnln("text formatted")
+
+	if err := l.Flush(); err != nil {
+		t.Fatalf("Flush: %v", err)
+	}
+
+	got := map[string]string{}
+
+	for _, r := range srv.requests() {
+		for _, s := range r.payload.Streams {
+			for _, v := range s.Values {
+				switch {
+				case strings.Contains(v[1], "spoofed"):
+					got["spoofed"] = s.Stream["level"]
+				case strings.Contains(v[1], "text formatted"):
+					got["text"] = s.Stream["level"]
+				}
+			}
+		}
+	}
+
+	if got["spoofed"] != strings.ToLower(level.Error.String()) || got["text"] != strings.ToLower(level.Warn.String()) {
+		t.Fatalf("level labels = %v, want spoofed=error, text=warn", got)
 	}
 }

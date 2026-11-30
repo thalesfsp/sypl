@@ -5,6 +5,7 @@
 package processor
 
 import (
+	"reflect"
 	"regexp"
 	"strings"
 
@@ -21,11 +22,22 @@ const DefaultRedactReplacement = "[REDACTED]"
 var redactBuiltinKeys = []string{
 	"password", "passwd", "pwd", "secret", "token",
 	"api[_-]?key", "access[_-]?key", "secret[_-]?key", "private[_-]?key",
-	"client[_-]?secret", "authorization", "cookie", "session",
+	"client[_-]?secret", "cookie", "session",
 	`[\w-]*_(?:token|secret|password|key)`,
 }
 
+// redactAuthKeys are the HTTP authorization header names. Their whole value
+// is masked - whatever the scheme (`Bearer`, `token`, `Basic`, ...).
+var redactAuthKeys = []string{"authorization", "proxy-authorization"}
+
 var (
+	// redactAuthRe matches an authorization header, and its whole value up
+	// to the end of the line, or a delimiter - e.g.: `Authorization: Bearer
+	// x`, `"authorization":"token x"`, and `Authorization:[Bearer x]` (Go's
+	// `http.Header` printed with `%v`). The value is group 3.
+	redactAuthRe = regexp.MustCompile(`(?i)\b(` + strings.Join(redactAuthKeys, "|") +
+		`)(\\?["']?[ \t]*[=:][ \t]*\\?["']?\[?)([^\r\n,;\]"'}\\]+)`)
+
 	// redactSchemeRe matches `Bearer <token>`, and `Basic <b64>`.
 	redactSchemeRe = regexp.MustCompile(`(?i)\b(bearer|basic)[ \t]+[A-Za-z0-9\-._~+/]+=*`)
 
@@ -81,12 +93,16 @@ type redactor struct {
 	// schemeTemplate is the `redactSchemeRe` expansion template.
 	schemeTemplate string
 
+	// escapedReplacement is `replacement`, safe in an expansion template.
+	escapedReplacement string
+
 	patterns    []*regexp.Regexp
 	replacement string
 }
 
 // redactString masks every secret in `s`.
 func (r *redactor) redactString(s string) string {
+	s = redactAuthRe.ReplaceAllString(s, "${1}${2}"+r.escapedReplacement)
 	s = r.redactKV(s)
 	s = redactSchemeRe.ReplaceAllString(s, r.schemeTemplate)
 	s = redactJWTRe.ReplaceAllLiteralString(s, r.replacement)
@@ -141,8 +157,45 @@ func (r *redactor) redactValue(v interface{}) interface{} {
 		return fields.Fields(r.redactMap(t))
 	case map[string]interface{}:
 		return r.redactMap(t)
+	case nil:
+		return nil
 	default:
-		return v
+		return r.redactReflect(reflect.ValueOf(v))
+	}
+}
+
+// redactReflect masks maps with string keys - e.g.: `http.Header` - and
+// slices of any other type, returning a masked copy, or `v` itself when it's
+// neither.
+func (r *redactor) redactReflect(v reflect.Value) interface{} {
+	switch v.Kind() { //nolint:exhaustive
+	case reflect.Map:
+		if v.Type().Key().Kind() != reflect.String {
+			return v.Interface()
+		}
+
+		dst := make(map[string]interface{}, v.Len())
+
+		iter := v.MapRange()
+		for iter.Next() {
+			dst[iter.Key().String()] = iter.Value().Interface()
+		}
+
+		return r.redactMap(dst)
+	case reflect.Slice, reflect.Array:
+		if v.Type().Elem().Kind() == reflect.Uint8 {
+			return v.Interface() // []byte: left as is.
+		}
+
+		dst := make([]interface{}, v.Len())
+
+		for i := range dst {
+			dst[i] = r.redactValue(v.Index(i).Interface())
+		}
+
+		return dst
+	default:
+		return v.Interface()
 	}
 }
 
@@ -176,8 +229,12 @@ func (r *redactor) redactMap(src map[string]interface{}) map[string]interface{} 
 //     ending in `_token`, `_secret`, `_password`, or `_key` - in the forms
 //     `key=value`, `key: value`, `"key":"value"`, and `key="a b"`. Keys
 //     match on word boundaries: `monkey=banana` is untouched.
+//   - `Authorization`, and `Proxy-Authorization` headers: the whole value,
+//     whatever the scheme - e.g.: `Authorization: token x`, and Go's
+//     `http.Header` printed with `%v` (`Authorization:[Bearer x]`).
 //   - Fields: a sensitive key's value is replaced regardless of type; string
-//     values (also inside nested maps) go through the rules above.
+//     values - also inside nested maps, `http.Header`, and slices - go through
+//     the rules above.
 //
 // Use `RedactWithPatterns`, and `RedactWithKeys` for project-specific data -
 // e.g.: health data. The caller's fields map is never mutated.
@@ -197,10 +254,12 @@ func Redact(opts ...RedactOption) IProcessor {
 		keys = append(keys, regexp.QuoteMeta(k))
 	}
 
+	// The key/value rule leaves authorization headers to `redactAuthRe`.
 	alt := strings.Join(keys, "|")
+	fieldAlt := strings.Join(append(keys, redactAuthKeys...), "|")
 
 	r := &redactor{
-		keyRe: regexp.MustCompile(`(?i)^(?:` + alt + `)$`),
+		keyRe: regexp.MustCompile(`(?i)^(?:` + fieldAlt + `)$`),
 		kvRe: regexp.MustCompile(
 			`(?i)\b(` + alt + `)\\?["']?[ \t]*[=:][ \t]*` +
 				`(?:` +
@@ -210,9 +269,10 @@ func Redact(opts ...RedactOption) IProcessor {
 				`|((?:(?:bearer|basic)[ \t]+)?[^\s,;&"'}\]]+)` + // Bare value.
 				`)`,
 		),
-		schemeTemplate: "${1} " + strings.ReplaceAll(cfg.replacement, "$", "$$"),
-		patterns:       cfg.patterns,
-		replacement:    cfg.replacement,
+		schemeTemplate:     "${1} " + strings.ReplaceAll(cfg.replacement, "$", "$$"),
+		escapedReplacement: strings.ReplaceAll(cfg.replacement, "$", "$$"),
+		patterns:           cfg.patterns,
+		replacement:        cfg.replacement,
 	}
 
 	return New("Redact", func(m message.IMessage) error {

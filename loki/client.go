@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/thalesfsp/sypl/v2/level"
@@ -79,6 +80,10 @@ type client struct {
 	service    string
 	set        *settings
 	token      string
+
+	// nextLevel is the level of the message being written, handed over by
+	// `innerOutput.Write` - empty when unknown (then parsed from the line).
+	nextLevel atomic.Pointer[string]
 
 	mu sync.Mutex
 
@@ -175,7 +180,7 @@ func (c *client) Write(p []byte) (int, error) {
 		return n, nil
 	}
 
-	lvl := levelOf(line)
+	lvl := c.levelFor(line)
 	now := time.Now().UnixNano()
 
 	c.mu.Lock()
@@ -213,6 +218,25 @@ func (c *client) Write(p []byte) (int, error) {
 	c.unlockAndReport()
 
 	return n, nil
+}
+
+// setNextLevel records the level of the message about to be written.
+func (c *client) setNextLevel(lvl string) {
+	c.nextLevel.Store(&lvl)
+}
+
+// levelFor returns the label of `line`: the level handed over by the
+// output - the message's own level - else the one parsed from the line.
+func (c *client) levelFor(line string) string {
+	if p := c.nextLevel.Load(); p != nil && *p != "" {
+		if _, ok := knownLevels[*p]; ok {
+			return *p
+		}
+
+		return unknownLevel
+	}
+
+	return levelOf(line)
 }
 
 // droppedInvalid drops (and reports) a line when the config is unusable.

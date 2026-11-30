@@ -5,11 +5,13 @@ import (
 	"crypto/x509"
 	"errors"
 	"io"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/thalesfsp/sypl/v2/formatter"
 	"github.com/thalesfsp/sypl/v2/level"
+	"github.com/thalesfsp/sypl/v2/message"
 	"github.com/thalesfsp/sypl/v2/output"
 )
 
@@ -106,6 +108,17 @@ type innerOutput struct {
 
 	client *client
 	set    *settings
+}
+
+// Write hands the message's own level to the client - which only sees the
+// formatted bytes - then writes it. Only the async worker goroutine calls
+// it, one message at a time, so the hand-over can't interleave.
+func (o *innerOutput) Write(m message.IMessage) error {
+	o.client.setNextLevel(strings.ToLower(m.GetLevel().String()))
+
+	defer o.client.setNextLevel("")
+
+	return o.Proxy.Write(m)
 }
 
 // Flush seals the current batch without waiting for its delivery.
