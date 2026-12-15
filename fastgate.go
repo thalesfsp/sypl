@@ -55,6 +55,27 @@ func (sypl *Sypl) FastGateEnabled() bool {
 	return sypl.fastGate
 }
 
+// SetFastGateIgnoreEnv toggles whether the fast level gate skips checking the
+// SYPL_LEVEL and SYPL_FILTER environment variables. Default: disabled (false) -
+// zero behavior change.
+func (sypl *Sypl) SetFastGateIgnoreEnv(ignore bool) *Sypl {
+	sypl.lock()
+	defer sypl.unlock()
+
+	sypl.fastGateIgnoreEnv = ignore
+
+	return sypl
+}
+
+// FastGateIgnoreEnv returns whether the fast level gate ignores the
+// SYPL_LEVEL and SYPL_FILTER environment variables.
+func (sypl *Sypl) FastGateIgnoreEnv() bool {
+	sypl.rLock()
+	defer sypl.rUnlock()
+
+	return sypl.fastGateIgnoreEnv
+}
+
 // fastGated determines - without constructing a message - whether a
 // Print-family call at level `l`, carrying no options, can be dropped
 // entirely. See the semantics above.
@@ -71,9 +92,12 @@ func (sypl *Sypl) fastGated(l level.Level) bool {
 	}
 
 	// SYPL_LEVEL raises levels, and SYPL_FILTER filters by component name,
-	// at runtime - defer to the slow path, which honors both.
-	if os.Getenv(shared.LevelEnvVar) != "" || os.Getenv(shared.FilterEnvVar) != "" {
-		return false
+	// at runtime - defer to the slow path, which honors both, unless the
+	// caller opted into ignoring those env vars on the fast gate.
+	if !sypl.FastGateIgnoreEnv() {
+		if os.Getenv(shared.LevelEnvVar) != "" || os.Getenv(shared.FilterEnvVar) != "" {
+			return false
+		}
 	}
 
 	// Highest effective max level across the ENABLED outputs, read live.

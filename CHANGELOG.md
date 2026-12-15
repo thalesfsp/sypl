@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-14
+
+### Added
+- Added `(*Sypl).SetFastGateIgnoreEnv(bool)` and `(*Sypl).FastGateIgnoreEnv() bool`
+  (opt-in, default `false`, inherited by `New` and `With`) to skip per-call
+  `SYPL_LEVEL`/`SYPL_FILTER` `os.Getenv` lookups when `FastGate` is enabled.
+
 ## [2.1.0] - 2026-11-29
 
 ### Added

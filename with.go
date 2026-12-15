@@ -44,6 +44,7 @@ func (sypl *Sypl) With(f fields.Fields) *Sypl {
 	s.defaultIoWriterLevel = sypl.defaultIoWriterLevel
 	s.errorHandler = sypl.errorHandler
 	s.fastGate = sypl.fastGate
+	s.fastGateIgnoreEnv = sypl.fastGateIgnoreEnv
 	s.fields = merged
 	s.status = sypl.status
 	s.tags = slices.Clone(sypl.tags)

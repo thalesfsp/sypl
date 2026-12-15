@@ -73,6 +73,7 @@ type Sypl struct {
 	defaultIoWriterLevel level.Level
 	errorHandler         func(err error)
 	fastGate             bool
+	fastGateIgnoreEnv    bool
 	fields               fields.Fields
 	outputs              []output.IOutput
 	status               status.Status
@@ -689,6 +690,8 @@ func (sypl *Sypl) New(name string) *Sypl {
 	s := New(name, sypl.outputs...)
 
 	s.defaultIoWriterLevel = sypl.defaultIoWriterLevel
+	s.fastGate = sypl.fastGate
+	s.fastGateIgnoreEnv = sypl.fastGateIgnoreEnv
 	s.fields = maps.Clone(sypl.fields)
 	s.status = sypl.status
 	s.tags = slices.Clone(sypl.tags)
